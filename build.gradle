@@ -1,0 +1,84 @@
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.141'
+}
+
+def resolveGitShortHash = {
+    try {
+        def process = new ProcessBuilder('git', 'rev-parse', '--short=6', 'HEAD')
+            .directory(projectDir)
+            .redirectErrorStream(true)
+            .start()
+        def output = process.inputStream.getText('UTF-8').trim()
+        if (process.waitFor() == 0 && !output.isEmpty()) {
+            return output
+        }
+    } catch (Exception ignored) {
+        // Fallback when git is unavailable or directory is not a git repository
+    }
+    return '000000'
+}
+
+def buildDate = LocalDate.now().format(DateTimeFormatter.ofPattern('yyMMdd'))
+def resolvedModVersion = (findProperty('mod_version') ?: "${buildDate}-${resolveGitShortHash()}").toString()
+
+version = resolvedModVersion
+group = mod_group_id
+
+base {
+    archivesName = "${mod_id}-neoforge-${minecraft_version}"
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+repositories {
+    mavenCentral()
+}
+
+neoForge {
+    version = project.neo_version
+
+    runs {
+        client {
+            client()
+        }
+
+        server {
+            server()
+            programArgument '--nogui'
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    def replaceProperties = [
+        minecraft_version      : minecraft_version,
+        minecraft_version_range: minecraft_version_range,
+        neo_version            : neo_version,
+        neo_version_range      : neo_version_range,
+        loader_version_range   : loader_version_range,
+        mod_id                 : mod_id,
+        mod_name               : mod_name,
+        mod_license            : mod_license,
+        mod_version            : resolvedModVersion,
+        mod_authors            : mod_authors,
+        mod_description        : mod_description
+    ]
+    inputs.properties replaceProperties
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand replaceProperties
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
