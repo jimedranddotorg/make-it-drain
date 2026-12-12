@@ -23,6 +23,6 @@ public abstract class ChunkGeneratorMixin {
         StructureManager structureManager,
         CallbackInfo ci
     ) {
-        WorldgenDrainer.drainChunk(level, chunk, structureManager);
+        WorldgenDrainer.drainAfterFeatures(level, chunk, structureManager);
     }
 }

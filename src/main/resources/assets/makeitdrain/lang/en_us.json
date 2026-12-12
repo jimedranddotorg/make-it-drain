@@ -1,0 +1,4 @@
+{
+  "gamerule.worldgenNoFluidsOrSnow": "Make It Drain (No Fluids/Snow/Guardians)",
+  "gamerule.worldgenNoFluidsOrSnow.description": "Drains water, lava, ice, snow, and gravel during worldgen, converts snowy structure snow to stone bricks, preserves farm/fisher/dam water, and suppresses Guardians."
+}

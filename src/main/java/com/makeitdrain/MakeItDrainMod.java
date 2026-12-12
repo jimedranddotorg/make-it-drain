@@ -1,5 +1,6 @@
 package com.makeitdrain;
 
+import com.makeitdrain.gamerule.ModGameRules;
 import com.mojang.logging.LogUtils;
 import net.neoforged.fml.common.Mod;
 import org.slf4j.Logger;
@@ -10,6 +11,7 @@ public final class MakeItDrainMod {
     public static final Logger LOGGER = LogUtils.getLogger();
 
     public MakeItDrainMod() {
-        LOGGER.info("Make It Drain initialized (worldgen-only mode).");
+        ModGameRules.init();
+        LOGGER.info("Make It Drain initialized (worldgen-only mode, GameRule '{}').", ModGameRules.RULE_NAME);
     }
 }
