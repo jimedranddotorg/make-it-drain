@@ -7,38 +7,68 @@ import net.minecraft.world.level.ServerLevelAccessor;
 
 public final class ModGameRules {
     public static final String RULE_NAME = "worldgenNoFluidsOrSnow";
+    public static final String WEATHER_RULE_NAME = "noSnowOrIceWeather";
 
-    public static final GameRules.Key<GameRules.BooleanValue> WORLDGEN_NO_FLUIDS_OR_SNOW =
-        GameRules.register(RULE_NAME, GameRules.Category.MISC, GameRules.BooleanValue.create(true));
+    private static volatile GameRules.Key<GameRules.BooleanValue> worldgenNoFluidsOrSnow;
+    private static volatile GameRules.Key<GameRules.BooleanValue> noSnowOrIceWeather;
 
     private ModGameRules() {
     }
 
-    public static void init() {
-        // Triggers static initialization to register the GameRule before world creation.
+    public static synchronized void register() {
+        if (worldgenNoFluidsOrSnow == null) {
+            worldgenNoFluidsOrSnow = GameRules.register(
+                RULE_NAME,
+                GameRules.Category.MISC,
+                GameRules.BooleanValue.create(true)
+            );
+        }
+        if (noSnowOrIceWeather == null) {
+            noSnowOrIceWeather = GameRules.register(
+                WEATHER_RULE_NAME,
+                GameRules.Category.MISC,
+                GameRules.BooleanValue.create(true)
+            );
+        }
+    }
+
+    public static GameRules.Key<GameRules.BooleanValue> getKey() {
+        return worldgenNoFluidsOrSnow;
+    }
+
+    public static GameRules.Key<GameRules.BooleanValue> getWeatherRuleKey() {
+        return noSnowOrIceWeather;
     }
 
     public static boolean isEnabled(LevelAccessor level) {
+        return readBooleanRule(level, worldgenNoFluidsOrSnow);
+    }
+
+    public static boolean isWeatherSuppressionEnabled(LevelAccessor level) {
+        return readBooleanRule(level, noSnowOrIceWeather);
+    }
+
+    private static boolean readBooleanRule(LevelAccessor level, GameRules.Key<GameRules.BooleanValue> key) {
         if (level == null) {
             return true;
         }
         if (level instanceof ServerLevel serverLevel) {
-            return readRule(serverLevel);
+            return readRule(serverLevel, key);
         }
         if (level instanceof ServerLevelAccessor serverLevelAccessor) {
             ServerLevel serverLevel = serverLevelAccessor.getLevel();
             if (serverLevel != null) {
-                return readRule(serverLevel);
+                return readRule(serverLevel, key);
             }
         }
         return true;
     }
 
-    private static boolean readRule(ServerLevel serverLevel) {
+    private static boolean readRule(ServerLevel serverLevel, GameRules.Key<GameRules.BooleanValue> key) {
         GameRules gameRules = serverLevel.getGameRules();
-        if (gameRules == null) {
+        if (key == null || gameRules == null) {
             return true;
         }
-        return gameRules.getBoolean(WORLDGEN_NO_FLUIDS_OR_SNOW);
+        return gameRules.getBoolean(key);
     }
 }

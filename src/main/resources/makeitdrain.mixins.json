@@ -6,6 +6,10 @@
   "mixins": [
     "ChunkGeneratorMixin",
     "ChunkStatusTasksMixin",
+    "ProtoChunkTicksAccessor",
+    "ServerLevelMixin",
+    "StructurePieceMixin",
+    "StructureTemplateMixin",
     "TemplateStructurePieceAccessor"
   ],
   "injectors": {

@@ -1,18 +1,19 @@
 package com.makeitdrain.worldgen;
 
 import com.makeitdrain.gamerule.ModGameRules;
+import com.makeitdrain.mixin.ProtoChunkTicksAccessor;
 import com.makeitdrain.mixin.TemplateStructurePieceAccessor;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
@@ -23,6 +24,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.GenerationChunkHolder;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.tags.StructureTags;
 import net.minecraft.util.StaticCache2D;
@@ -37,6 +39,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ImposterProtoChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -46,6 +49,8 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.ticks.ProtoChunkTicks;
+import net.minecraft.world.ticks.SavedTick;
 
 public final class WorldgenDrainer {
     private static final EnumSet<Heightmap.Types> HEIGHTMAPS_TO_REPRIME = EnumSet.of(
@@ -57,22 +62,16 @@ public final class WorldgenDrainer {
         Heightmap.Types.MOTION_BLOCKING_NO_LEAVES
     );
 
-    private static final Pattern DAM_IDENTIFIER_PATTERN = Pattern.compile("(?:^|[^a-z0-9])dams?(?:[^a-z0-9]|$)");
-
     private record ChunkKey(ResourceKey<Level> dimension, long chunkPos) {
     }
 
-    private record StructureMasks(List<BoundingBox> snowToStoneBrickBoxes, List<BoundingBox> preservedWaterBoxes) {
-        private static final StructureMasks EMPTY = new StructureMasks(List.of(), List.of());
-
-        private boolean isEmpty() {
-            return snowToStoneBrickBoxes.isEmpty() && preservedWaterBoxes.isEmpty();
-        }
-    }
-
-    private static final ConcurrentHashMap<ChunkKey, StructureMasks> STRUCTURE_MASK_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<ChunkKey, List<BoundingBox>> PRESERVED_WATER_CACHE = new ConcurrentHashMap<>();
 
     private WorldgenDrainer() {
+    }
+
+    public static void clearCache() {
+        PRESERVED_WATER_CACHE.clear();
     }
 
     public static void drainAfterFeatures(WorldGenLevel level, ChunkAccess chunk, StructureManager structureManager) {
@@ -80,52 +79,83 @@ public final class WorldgenDrainer {
             return;
         }
 
-        StructureMasks masks = collectStructureMasks(level, chunk, structureManager);
-        if (!masks.isEmpty()) {
-            STRUCTURE_MASK_CACHE.put(
-                new ChunkKey(level.getLevel().dimension(), chunk.getPos().toLong()),
-                masks
+        List<BoundingBox> preservedWaterBoxes = collectPreservedWaterBoxes(level, chunk, structureManager);
+        ServerLevel serverLevel = level.getLevel();
+        if (!preservedWaterBoxes.isEmpty()) {
+            PRESERVED_WATER_CACHE.put(
+                new ChunkKey(serverLevel.dimension(), chunk.getPos().toLong()),
+                preservedWaterBoxes
             );
         }
 
-        if (drainChunkSections(chunk, masks)) {
-            Heightmap.primeHeightmaps(chunk, HEIGHTMAPS_TO_REPRIME);
-        }
+        drainChunk(chunk, isNether(serverLevel), preservedWaterBoxes);
     }
 
-    public static void drainBeforeInitializeLight(
+    public static void drainBeforeLight(
+        ServerLevel level,
+        StaticCache2D<GenerationChunkHolder> cache,
+        ChunkAccess chunk
+    ) {
+        if (!ModGameRules.isEnabled(level)) {
+            return;
+        }
+        if (chunk instanceof ImposterProtoChunk || chunk.getPersistedStatus().isOrAfter(ChunkStatus.LIGHT)) {
+            return;
+        }
+
+        ChunkKey key = new ChunkKey(level.dimension(), chunk.getPos().toLong());
+        List<BoundingBox> cached = PRESERVED_WATER_CACHE.get(key);
+        List<BoundingBox> preservedWaterBoxes = cached != null
+            ? cached
+            : collectPreservedWaterBoxesFromCache(level, cache, chunk);
+
+        drainChunk(chunk, isNether(level), preservedWaterBoxes);
+    }
+
+    public static void drainBeforeFull(
         ServerLevel level,
         StaticCache2D<GenerationChunkHolder> cache,
         ChunkAccess chunk
     ) {
         ChunkKey key = new ChunkKey(level.dimension(), chunk.getPos().toLong());
-        StructureMasks cachedMasks = STRUCTURE_MASK_CACHE.remove(key);
+        List<BoundingBox> cached = PRESERVED_WATER_CACHE.remove(key);
         if (!ModGameRules.isEnabled(level)) {
             return;
         }
-        if (chunk instanceof ImposterProtoChunk || chunk.getPersistedStatus().isOrAfter(ChunkStatus.INITIALIZE_LIGHT)) {
+        if (chunk instanceof ImposterProtoChunk || chunk.getPersistedStatus().isOrAfter(ChunkStatus.FULL)) {
             return;
         }
 
-        StructureMasks masks = cachedMasks != null
-            ? cachedMasks
-            : collectStructureMasksFromCache(level, cache, chunk);
+        List<BoundingBox> preservedWaterBoxes = cached != null
+            ? cached
+            : collectPreservedWaterBoxesFromCache(level, cache, chunk);
 
-        if (drainChunkSections(chunk, masks)) {
+        drainChunk(chunk, isNether(level), preservedWaterBoxes);
+    }
+
+    private static boolean isNether(ServerLevel level) {
+        return level.dimension().equals(Level.NETHER);
+    }
+
+    private static void drainChunk(ChunkAccess chunk, boolean isNether, List<BoundingBox> preservedWaterBoxes) {
+        boolean modified = drainChunkSections(chunk, isNether, preservedWaterBoxes);
+        clearDrainedFluidTicks(chunk);
+        if (modified) {
             Heightmap.primeHeightmaps(chunk, HEIGHTMAPS_TO_REPRIME);
         }
     }
 
-    private static boolean drainChunkSections(ChunkAccess chunk, StructureMasks masks) {
+    private static boolean drainChunkSections(
+        ChunkAccess chunk,
+        boolean isNether,
+        List<BoundingBox> preservedWaterBoxes
+    ) {
         LevelChunkSection[] sections = chunk.getSections();
         ChunkPos chunkPos = chunk.getPos();
         int minBlockX = chunkPos.getMinBlockX();
         int minBlockZ = chunkPos.getMinBlockZ();
-        boolean checkSnowStructures = !masks.snowToStoneBrickBoxes().isEmpty();
-        boolean checkPreservedWater = !masks.preservedWaterBoxes().isEmpty();
-        BlockPos.MutableBlockPos mutablePos = (checkSnowStructures || checkPreservedWater)
-            ? new BlockPos.MutableBlockPos()
-            : null;
+        boolean checkPreservedWater = !preservedWaterBoxes.isEmpty();
+        BlockPos.MutableBlockPos mutablePos = checkPreservedWater ? new BlockPos.MutableBlockPos() : null;
         boolean modified = false;
 
         for (int sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
@@ -145,19 +175,13 @@ public final class WorldgenDrainer {
                             continue;
                         }
 
-                        boolean inSnowStructure = false;
                         boolean inPreservedWater = false;
                         if (mutablePos != null) {
                             mutablePos.set(minBlockX + localX, worldY, worldZ);
-                            if (checkSnowStructures) {
-                                inSnowStructure = isInsideAnyBox(masks.snowToStoneBrickBoxes(), mutablePos);
-                            }
-                            if (checkPreservedWater) {
-                                inPreservedWater = isInsideAnyBox(masks.preservedWaterBoxes(), mutablePos);
-                            }
+                            inPreservedWater = isInsideAnyBox(preservedWaterBoxes, mutablePos);
                         }
 
-                        BlockState replacement = getReplacement(currentState, worldY, inSnowStructure, inPreservedWater);
+                        BlockState replacement = getReplacement(currentState, worldY, isNether, inPreservedWater);
                         if (replacement == null) {
                             continue;
                         }
@@ -172,54 +196,90 @@ public final class WorldgenDrainer {
         return modified;
     }
 
-    private static StructureMasks collectStructureMasks(
+    private static void clearDrainedFluidTicks(ChunkAccess chunk) {
+        if (!(chunk instanceof ProtoChunk protoChunk)) {
+            return;
+        }
+        if (!(protoChunk.getFluidTicks() instanceof ProtoChunkTicks<?> fluidTicks)) {
+            return;
+        }
+
+        ProtoChunkTicksAccessor<?> accessor = (ProtoChunkTicksAccessor<?>) fluidTicks;
+        List<? extends SavedTick<?>> ticks = accessor.makeitdrain$getTicks();
+        if (ticks.isEmpty()) {
+            return;
+        }
+
+        Set<SavedTick<?>> ticksPerPosition = accessor.makeitdrain$getTicksPerPosition();
+        LevelChunkSection[] sections = chunk.getSections();
+        ChunkPos chunkPos = chunk.getPos();
+
+        Iterator<? extends SavedTick<?>> iterator = ticks.iterator();
+        while (iterator.hasNext()) {
+            SavedTick<?> savedTick = iterator.next();
+            BlockPos pos = savedTick.pos();
+            if (isFluidEmptyInChunk(chunk, sections, chunkPos, pos)) {
+                iterator.remove();
+                ticksPerPosition.remove(savedTick);
+            }
+        }
+    }
+
+    private static boolean isFluidEmptyInChunk(
+        ChunkAccess chunk,
+        LevelChunkSection[] sections,
+        ChunkPos chunkPos,
+        BlockPos pos
+    ) {
+        if (SectionPos.blockToSectionCoord(pos.getX()) != chunkPos.x
+            || SectionPos.blockToSectionCoord(pos.getZ()) != chunkPos.z) {
+            return false;
+        }
+        int sectionIndex = chunk.getSectionIndex(pos.getY());
+        if (sectionIndex < 0 || sectionIndex >= sections.length) {
+            return true;
+        }
+        LevelChunkSection section = sections[sectionIndex];
+        if (section == null || section.hasOnlyAir()) {
+            return true;
+        }
+        BlockState state = section.getBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15);
+        return state.getFluidState().isEmpty();
+    }
+
+    private static List<BoundingBox> collectPreservedWaterBoxes(
         WorldGenLevel level,
         ChunkAccess chunk,
         StructureManager structureManager
     ) {
         Registry<Structure> structureRegistry = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
         Set<StructureStart> seenStarts = new HashSet<>();
-        List<BoundingBox> snowBoxes = new ArrayList<>();
         List<BoundingBox> preservedWaterBoxes = new ArrayList<>();
 
-        for (Map.Entry<Structure, StructureStart> entry : chunk.getAllStarts().entrySet()) {
-            StructureStart start = entry.getValue();
-            if (start != null && start.isValid() && seenStarts.add(start)) {
-                classifyStructureStart(structureRegistry, entry.getKey(), start, snowBoxes, preservedWaterBoxes);
-            }
-        }
+        collectLocalStructureStarts(structureRegistry, chunk, seenStarts, preservedWaterBoxes);
 
         ChunkPos chunkPos = chunk.getPos();
         for (Structure structure : chunk.getAllReferences().keySet()) {
             for (StructureStart start : structureManager.startsForStructure(chunkPos, candidate -> candidate == structure)) {
                 if (start != null && start.isValid() && seenStarts.add(start)) {
-                    classifyStructureStart(structureRegistry, structure, start, snowBoxes, preservedWaterBoxes);
+                    classifyStructureStart(structureRegistry, structure, start, preservedWaterBoxes);
                 }
             }
         }
 
-        if (snowBoxes.isEmpty() && preservedWaterBoxes.isEmpty()) {
-            return StructureMasks.EMPTY;
-        }
-        return new StructureMasks(snowBoxes, preservedWaterBoxes);
+        return preservedWaterBoxes.isEmpty() ? List.of() : List.copyOf(preservedWaterBoxes);
     }
 
-    private static StructureMasks collectStructureMasksFromCache(
+    private static List<BoundingBox> collectPreservedWaterBoxesFromCache(
         ServerLevel level,
         StaticCache2D<GenerationChunkHolder> cache,
         ChunkAccess chunk
     ) {
         Registry<Structure> structureRegistry = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
         Set<StructureStart> seenStarts = new HashSet<>();
-        List<BoundingBox> snowBoxes = new ArrayList<>();
         List<BoundingBox> preservedWaterBoxes = new ArrayList<>();
 
-        for (Map.Entry<Structure, StructureStart> entry : chunk.getAllStarts().entrySet()) {
-            StructureStart start = entry.getValue();
-            if (start != null && start.isValid() && seenStarts.add(start)) {
-                classifyStructureStart(structureRegistry, entry.getKey(), start, snowBoxes, preservedWaterBoxes);
-            }
-        }
+        collectLocalStructureStarts(structureRegistry, chunk, seenStarts, preservedWaterBoxes);
 
         for (Map.Entry<Structure, LongSet> entry : chunk.getAllReferences().entrySet()) {
             Structure structure = entry.getKey();
@@ -244,37 +304,41 @@ public final class WorldgenDrainer {
                 }
                 StructureStart start = refChunk.getStartForStructure(structure);
                 if (start != null && start.isValid() && seenStarts.add(start)) {
-                    classifyStructureStart(structureRegistry, structure, start, snowBoxes, preservedWaterBoxes);
+                    classifyStructureStart(structureRegistry, structure, start, preservedWaterBoxes);
                 }
             }
         }
 
-        if (snowBoxes.isEmpty() && preservedWaterBoxes.isEmpty()) {
-            return StructureMasks.EMPTY;
+        return preservedWaterBoxes.isEmpty() ? List.of() : List.copyOf(preservedWaterBoxes);
+    }
+
+    private static void collectLocalStructureStarts(
+        Registry<Structure> structureRegistry,
+        ChunkAccess chunk,
+        Set<StructureStart> seenStarts,
+        List<BoundingBox> preservedWaterBoxes
+    ) {
+        for (Map.Entry<Structure, StructureStart> entry : chunk.getAllStarts().entrySet()) {
+            StructureStart start = entry.getValue();
+            if (start != null && start.isValid() && seenStarts.add(start)) {
+                classifyStructureStart(structureRegistry, entry.getKey(), start, preservedWaterBoxes);
+            }
         }
-        return new StructureMasks(snowBoxes, preservedWaterBoxes);
     }
 
     private static void classifyStructureStart(
         Registry<Structure> structureRegistry,
         Structure structure,
         StructureStart start,
-        List<BoundingBox> snowToStoneBrickBoxes,
         List<BoundingBox> preservedWaterBoxes
     ) {
         Holder<Structure> holder = structureRegistry.wrapAsHolder(structure);
-        ResourceLocation structureId = structureRegistry.getKey(structure);
-        boolean excluded = isExcludedOceanOrNetherStructure(holder);
-
-        if (isSnowToStoneBrickStructure(holder, structureId, excluded)) {
-            addStartPieceBoxes(start, snowToStoneBrickBoxes);
-        }
-
-        if (excluded) {
+        if (isExcludedOceanOrNetherStructure(holder)) {
             return;
         }
 
-        if (structureId != null && isDamIdentifier(structureId.getPath().toLowerCase(Locale.ROOT))) {
+        ResourceLocation structureId = structureRegistry.getKey(structure);
+        if (structureId != null && DrainRules.isDamIdentifier(structureId.getPath())) {
             addStartPieceBoxes(start, preservedWaterBoxes);
             return;
         }
@@ -282,10 +346,7 @@ public final class WorldgenDrainer {
         boolean isVillage = holder.is(StructureTags.VILLAGE);
         for (StructurePiece piece : start.getPieces()) {
             String pieceId = extractPieceIdentifier(piece);
-            if (pieceId.isEmpty()) {
-                continue;
-            }
-            if (isDamIdentifier(pieceId) || (isVillage && isFarmOrFisherIdentifier(pieceId))) {
+            if (DrainRules.isPreservedWaterPiece(isVillage, pieceId)) {
                 preservedWaterBoxes.add(piece.getBoundingBox());
             }
         }
@@ -307,39 +368,7 @@ public final class WorldgenDrainer {
             || holder.is(StructureTags.SHIPWRECK)
             || holder.is(BuiltinStructures.OCEAN_MONUMENT)
             || holder.is(BuiltinStructures.FORTRESS)
-            || holder.is(BuiltinStructures.BASTION_REMNANT)
-            || holder.is(BuiltinStructures.DESERT_PYRAMID);
-    }
-
-    private static boolean isSnowToStoneBrickStructure(
-        Holder<Structure> holder,
-        ResourceLocation structureId,
-        boolean excluded
-    ) {
-        if (holder.is(StructureTags.VILLAGE)
-            || holder.is(BuiltinStructures.IGLOO)
-            || holder.is(BuiltinStructures.PILLAGER_OUTPOST)
-            || holder.is(BuiltinStructures.TRAIL_RUINS)) {
-            return true;
-        }
-        if (excluded || structureId == null) {
-            return false;
-        }
-        String path = structureId.getPath().toLowerCase(Locale.ROOT);
-        return path.contains("igloo")
-            || path.contains("snow")
-            || path.contains("frozen")
-            || path.contains("frost")
-            || path.contains("tundra")
-            || path.contains("glacier");
-    }
-
-    private static boolean isDamIdentifier(String identifier) {
-        return !identifier.isEmpty() && DAM_IDENTIFIER_PATTERN.matcher(identifier).find();
-    }
-
-    private static boolean isFarmOrFisherIdentifier(String identifier) {
-        return identifier.contains("farm") || identifier.contains("fisher");
+            || holder.is(BuiltinStructures.BASTION_REMNANT);
     }
 
     private static String extractPieceIdentifier(StructurePiece piece) {
@@ -363,7 +392,30 @@ public final class WorldgenDrainer {
         return false;
     }
 
+    private static boolean isAlwaysAirBlock(Block block) {
+        return block == Blocks.LAVA
+            || block == Blocks.SNOW
+            || block == Blocks.SNOW_BLOCK
+            || block == Blocks.POWDER_SNOW
+            || block == Blocks.ICE
+            || block == Blocks.PACKED_ICE
+            || block == Blocks.BLUE_ICE
+            || block == Blocks.FROSTED_ICE;
+    }
+
+    private static boolean isRemovableOceanFlora(BlockState state, Block block) {
+        return block == Blocks.SEA_PICKLE
+            || state.is(BlockTags.CORALS)
+            || state.is(BlockTags.CORAL_PLANTS)
+            || state.is(BlockTags.WALL_CORALS)
+            || state.is(BlockTags.CORAL_BLOCKS);
+    }
+
     private static boolean isTargetState(BlockState state) {
+        Block block = state.getBlock();
+        if (block == Blocks.WATER || block == Blocks.GRAVEL || isAlwaysAirBlock(block) || isRemovableOceanFlora(state, block)) {
+            return true;
+        }
         if (state.hasProperty(BlockStateProperties.WATERLOGGED) && state.getValue(BlockStateProperties.WATERLOGGED)) {
             return true;
         }
@@ -371,44 +423,31 @@ public final class WorldgenDrainer {
             return true;
         }
         FluidState fluidState = state.getFluidState();
-        if (fluidState.is(FluidTags.WATER) || fluidState.is(FluidTags.LAVA)) {
-            return true;
-        }
-        Block block = state.getBlock();
-        return block == Blocks.WATER
-            || block == Blocks.LAVA
-            || block == Blocks.SNOW
-            || block == Blocks.SNOW_BLOCK
-            || block == Blocks.POWDER_SNOW
-            || block == Blocks.ICE
-            || block == Blocks.PACKED_ICE
-            || block == Blocks.BLUE_ICE
-            || block == Blocks.FROSTED_ICE
-            || block == Blocks.GRAVEL;
+        return fluidState.is(FluidTags.WATER) || fluidState.is(FluidTags.LAVA);
     }
 
     private static BlockState getReplacement(
         BlockState state,
         int worldY,
-        boolean inSnowStructure,
+        boolean isNether,
         boolean inPreservedWater
     ) {
         Block block = state.getBlock();
         if (block == Blocks.WATER) {
             return inPreservedWater ? null : Blocks.AIR.defaultBlockState();
         }
-        if (block == Blocks.LAVA
-            || block == Blocks.ICE
-            || block == Blocks.PACKED_ICE
-            || block == Blocks.BLUE_ICE
-            || block == Blocks.FROSTED_ICE) {
+        if (isAlwaysAirBlock(block)) {
             return Blocks.AIR.defaultBlockState();
         }
-        if (block == Blocks.SNOW || block == Blocks.SNOW_BLOCK || block == Blocks.POWDER_SNOW) {
-            return inSnowStructure ? Blocks.STONE_BRICKS.defaultBlockState() : Blocks.AIR.defaultBlockState();
-        }
         if (block == Blocks.GRAVEL) {
-            return worldY < 0 ? Blocks.DEEPSLATE.defaultBlockState() : Blocks.STONE.defaultBlockState();
+            return switch (DrainRules.classifyGravelReplacement(isNether, worldY)) {
+                case NETHERRACK -> Blocks.NETHERRACK.defaultBlockState();
+                case DEEPSLATE -> Blocks.DEEPSLATE.defaultBlockState();
+                case STONE -> Blocks.STONE.defaultBlockState();
+            };
+        }
+        if (isRemovableOceanFlora(state, block)) {
+            return inPreservedWater ? null : Blocks.AIR.defaultBlockState();
         }
 
         boolean updated = false;

@@ -17,16 +17,30 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class ChunkStatusTasksMixin {
 
     @Inject(
-        method = "initializeLight(Lnet/minecraft/world/level/chunk/status/WorldGenContext;Lnet/minecraft/world/level/chunk/status/ChunkStep;Lnet/minecraft/util/StaticCache2D;Lnet/minecraft/world/level/chunk/ChunkAccess;)Ljava/util/concurrent/CompletableFuture;",
+        method = "light(Lnet/minecraft/world/level/chunk/status/WorldGenContext;Lnet/minecraft/world/level/chunk/status/ChunkStep;Lnet/minecraft/util/StaticCache2D;Lnet/minecraft/world/level/chunk/ChunkAccess;)Ljava/util/concurrent/CompletableFuture;",
         at = @At("HEAD")
     )
-    private static void makeitdrain$onInitializeLight(
+    private static void makeitdrain$onLight(
         WorldGenContext context,
         ChunkStep step,
         StaticCache2D<GenerationChunkHolder> cache,
         ChunkAccess chunk,
         CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir
     ) {
-        WorldgenDrainer.drainBeforeInitializeLight(context.level(), cache, chunk);
+        WorldgenDrainer.drainBeforeLight(context.level(), cache, chunk);
+    }
+
+    @Inject(
+        method = "full(Lnet/minecraft/world/level/chunk/status/WorldGenContext;Lnet/minecraft/world/level/chunk/status/ChunkStep;Lnet/minecraft/util/StaticCache2D;Lnet/minecraft/world/level/chunk/ChunkAccess;)Ljava/util/concurrent/CompletableFuture;",
+        at = @At("HEAD")
+    )
+    private static void makeitdrain$onFull(
+        WorldGenContext context,
+        ChunkStep step,
+        StaticCache2D<GenerationChunkHolder> cache,
+        ChunkAccess chunk,
+        CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir
+    ) {
+        WorldgenDrainer.drainBeforeFull(context.level(), cache, chunk);
     }
 }
