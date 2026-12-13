@@ -2,7 +2,11 @@ package com.makeitdrain.worldgen;
 
 import java.util.Locale;
 import java.util.regex.Pattern;
+//? if >=1.21.2 {
+/*import net.minecraft.world.entity.EntitySpawnReason;*/
+//?} else {
 import net.minecraft.world.entity.MobSpawnType;
+//?}
 
 public final class DrainRules {
     private static final Pattern DAM_IDENTIFIER_PATTERN = Pattern.compile("(?:^|[^a-z0-9])dams?(?:[^a-z0-9]|$)");
@@ -39,9 +43,15 @@ public final class DrainRules {
         return isDamIdentifier(pieceIdentifier) || (isVillage && isPreservedVillageWaterPiece(pieceIdentifier));
     }
 
+    //? if >=1.21.2 {
+    /*public static boolean isSuppressedSpawnType(EntitySpawnReason spawnType) {
+        return spawnType != null && isSuppressedSpawnTypeName(spawnType.name());
+    }*/
+    //?} else {
     public static boolean isSuppressedSpawnType(MobSpawnType spawnType) {
         return spawnType != null && isSuppressedSpawnTypeName(spawnType.name());
     }
+    //?}
 
     public static boolean isSuppressedSpawnTypeName(String spawnTypeName) {
         return "NATURAL".equals(spawnTypeName)

@@ -2,5 +2,9 @@
   "gamerule.worldgenNoFluidsOrSnow": "Make It Drain (No Fluids/Snow/Guardians)",
   "gamerule.worldgenNoFluidsOrSnow.description": "Drains water, lava, ice, snow, corals/sea pickles, and replaces gravel during worldgen, converts structure-placed snow blocks to stone bricks, preserves farm/fisher/well/fountain/dam water, and suppresses natural/structure Guardians.",
   "gamerule.noSnowOrIceWeather": "Make It Drain (Disable Snow/Ice Weather)",
-  "gamerule.noSnowOrIceWeather.description": "Prevents weather from depositing new snow layers or freezing water into ice in snowy and frozen biomes. Turn OFF for 100% unmodified vanilla weather."
+  "gamerule.noSnowOrIceWeather.description": "Prevents weather from depositing new snow layers or freezing water into ice in snowy and frozen biomes. Turn OFF for 100% unmodified vanilla weather.",
+  "gamerule.makeitdrain.worldgen_no_fluids_or_snow": "Make It Drain (No Fluids/Snow/Guardians)",
+  "gamerule.makeitdrain.worldgen_no_fluids_or_snow.description": "Drains water, lava, ice, snow, corals/sea pickles, and replaces gravel during worldgen, converts structure-placed snow blocks to stone bricks, preserves farm/fisher/well/fountain/dam water, and suppresses natural/structure Guardians.",
+  "gamerule.makeitdrain.no_snow_or_ice_weather": "Make It Drain (Disable Snow/Ice Weather)",
+  "gamerule.makeitdrain.no_snow_or_ice_weather.description": "Prevents weather from depositing new snow layers or freezing water into ice in snowy and frozen biomes. Turn OFF for 100% unmodified vanilla weather."
 }

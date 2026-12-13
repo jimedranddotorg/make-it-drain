@@ -3,13 +3,13 @@ import java.time.format.DateTimeFormatter
 
 plugins {
     id 'java-library'
-    id 'net.neoforged.moddev' version '2.0.141'
+    id 'net.neoforged.moddev' version '2.0.150'
 }
 
 def resolveGitShortHash = {
     try {
         def process = new ProcessBuilder('git', 'rev-parse', '--short=6', 'HEAD')
-            .directory(projectDir)
+            .directory(rootProject.projectDir)
             .redirectErrorStream(true)
             .start()
         def output = process.inputStream.getText('UTF-8').trim()
@@ -24,6 +24,8 @@ def resolveGitShortHash = {
 
 def buildDate = LocalDate.now().format(DateTimeFormatter.ofPattern('yyMMdd'))
 def resolvedModVersion = (findProperty('mod_version') ?: "${buildDate}-${resolveGitShortHash()}").toString()
+def targetJavaVersion = Integer.parseInt(project.java_version.toString())
+def isLegacyModsToml = stonecutter.eval(stonecutter.current.version, '<1.20.5')
 
 version = resolvedModVersion
 group = mod_group_id
@@ -32,7 +34,7 @@ base {
     archivesName = "${mod_id}-neoforge-${minecraft_version}"
 }
 
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java.toolchain.languageVersion = JavaLanguageVersion.of(targetJavaVersion)
 
 repositories {
     mavenCentral()
@@ -76,11 +78,23 @@ tasks.named('processResources', ProcessResources).configure {
         mod_license            : mod_license,
         mod_version            : resolvedModVersion,
         mod_authors            : mod_authors,
-        mod_description        : mod_description
+        mod_description        : mod_description,
+        mixin_compat_level     : mixin_compat_level
     ]
     inputs.properties replaceProperties
-    filesMatching('META-INF/neoforge.mods.toml') {
+    exclude(isLegacyModsToml ? 'META-INF/neoforge.mods.toml' : 'META-INF/mods.toml')
+    filesMatching(['META-INF/neoforge.mods.toml', 'META-INF/mods.toml', "${mod_id}.mixins.json".toString()]) {
         expand replaceProperties
+    }
+}
+
+tasks.named('jar', Jar).configure {
+    if (isLegacyModsToml) {
+        manifest {
+            attributes([
+                'MixinConfigs': "${mod_id}.mixins.json"
+            ])
+        }
     }
 }
 

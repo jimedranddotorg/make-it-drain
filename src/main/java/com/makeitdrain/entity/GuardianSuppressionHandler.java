@@ -1,20 +1,25 @@
 package com.makeitdrain.entity;
 
-import com.makeitdrain.MakeItDrainMod;
 import com.makeitdrain.gamerule.ModGameRules;
 import com.makeitdrain.worldgen.DrainRules;
 import com.makeitdrain.worldgen.WorldgenDrainer;
 import net.minecraft.world.entity.EntityType;
+//? if >=26.2 {
+/*import net.minecraft.world.entity.EntityTypes;*/
+//?}
 import net.minecraft.world.entity.monster.Guardian;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
+//? if <1.20.6 {
+/*import net.neoforged.bus.api.Event;*/
+//?}
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+//? if >=1.20.6 {
 import net.neoforged.neoforge.event.entity.living.FinalizeSpawnEvent;
+//?}
 import net.neoforged.neoforge.event.entity.living.MobSpawnEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 
-@EventBusSubscriber(modid = MakeItDrainMod.MOD_ID, bus = EventBusSubscriber.Bus.GAME)
 public final class GuardianSuppressionHandler {
     private GuardianSuppressionHandler() {
     }
@@ -22,15 +27,28 @@ public final class GuardianSuppressionHandler {
     @SubscribeEvent
     public static void onSpawnPlacementCheck(MobSpawnEvent.SpawnPlacementCheck event) {
         EntityType<?> entityType = event.getEntityType();
-        if ((entityType == EntityType.GUARDIAN || entityType == EntityType.ELDER_GUARDIAN)
+        //? if >=26.2 {
+        /*boolean isGuardian = entityType == EntityTypes.GUARDIAN || entityType == EntityTypes.ELDER_GUARDIAN;*/
+        //?} else {
+        boolean isGuardian = entityType == EntityType.GUARDIAN || entityType == EntityType.ELDER_GUARDIAN;
+        //?}
+        if (isGuardian
             && DrainRules.isSuppressedSpawnType(event.getSpawnType())
             && ModGameRules.isEnabled(event.getLevel())) {
+            //? if <1.20.6 {
+            /*event.setResult(Event.Result.DENY);*/
+            //?} else {
             event.setResult(MobSpawnEvent.SpawnPlacementCheck.Result.FAIL);
+            //?}
         }
     }
 
     @SubscribeEvent
+    //? if <1.20.6 {
+    /*public static void onFinalizeSpawn(MobSpawnEvent.FinalizeSpawn event) {*/
+    //?} else {
     public static void onFinalizeSpawn(FinalizeSpawnEvent event) {
+    //?}
         if (event.getEntity() instanceof Guardian
             && DrainRules.isSuppressedSpawnType(event.getSpawnType())
             && ModGameRules.isEnabled(event.getLevel())) {

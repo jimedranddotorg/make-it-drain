@@ -21,13 +21,24 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
+//? if >=1.21.11 {
+/*import net.minecraft.resources.Identifier;*/
+//?} else {
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.GenerationChunkHolder;
+//?}
 import net.minecraft.server.level.ServerLevel;
+//? if >=1.21 {
+import net.minecraft.server.level.GenerationChunkHolder;
+import net.minecraft.util.StaticCache2D;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+//?} elif >=1.20.6 {
+/*import net.minecraft.world.level.chunk.status.ChunkStatus;*/
+//?} else {
+/*import net.minecraft.world.level.chunk.ChunkStatus;*/
+//?}
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.tags.StructureTags;
-import net.minecraft.util.StaticCache2D;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.StructureManager;
@@ -40,7 +51,6 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ImposterProtoChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.ProtoChunk;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
@@ -83,7 +93,7 @@ public final class WorldgenDrainer {
         ServerLevel serverLevel = level.getLevel();
         if (!preservedWaterBoxes.isEmpty()) {
             PRESERVED_WATER_CACHE.put(
-                new ChunkKey(serverLevel.dimension(), chunk.getPos().toLong()),
+                new ChunkKey(serverLevel.dimension(), packChunkPos(chunk.getPos())),
                 preservedWaterBoxes
             );
         }
@@ -91,6 +101,41 @@ public final class WorldgenDrainer {
         drainChunk(chunk, isNether(serverLevel), preservedWaterBoxes);
     }
 
+    //? if <1.21 {
+    /*public static void drainBeforeLight(ServerLevel level, List<ChunkAccess> neighbors, ChunkAccess chunk) {
+        if (!ModGameRules.isEnabled(level)) {
+            return;
+        }
+        if (chunk instanceof ImposterProtoChunk || chunk.getStatus().isOrAfter(ChunkStatus.LIGHT)) {
+            return;
+        }
+
+        ChunkKey key = new ChunkKey(level.dimension(), packChunkPos(chunk.getPos()));
+        List<BoundingBox> cached = PRESERVED_WATER_CACHE.get(key);
+        List<BoundingBox> preservedWaterBoxes = cached != null
+            ? cached
+            : collectPreservedWaterBoxesFromNeighbors(level, neighbors, chunk);
+
+        drainChunk(chunk, isNether(level), preservedWaterBoxes);
+    }
+
+    public static void drainBeforeFull(ServerLevel level, List<ChunkAccess> neighbors, ChunkAccess chunk) {
+        ChunkKey key = new ChunkKey(level.dimension(), packChunkPos(chunk.getPos()));
+        List<BoundingBox> cached = PRESERVED_WATER_CACHE.remove(key);
+        if (!ModGameRules.isEnabled(level)) {
+            return;
+        }
+        if (chunk instanceof ImposterProtoChunk || chunk.getStatus().isOrAfter(ChunkStatus.FULL)) {
+            return;
+        }
+
+        List<BoundingBox> preservedWaterBoxes = cached != null
+            ? cached
+            : collectPreservedWaterBoxesFromNeighbors(level, neighbors, chunk);
+
+        drainChunk(chunk, isNether(level), preservedWaterBoxes);
+    }*/
+    //?} else {
     public static void drainBeforeLight(
         ServerLevel level,
         StaticCache2D<GenerationChunkHolder> cache,
@@ -103,7 +148,7 @@ public final class WorldgenDrainer {
             return;
         }
 
-        ChunkKey key = new ChunkKey(level.dimension(), chunk.getPos().toLong());
+        ChunkKey key = new ChunkKey(level.dimension(), packChunkPos(chunk.getPos()));
         List<BoundingBox> cached = PRESERVED_WATER_CACHE.get(key);
         List<BoundingBox> preservedWaterBoxes = cached != null
             ? cached
@@ -117,7 +162,7 @@ public final class WorldgenDrainer {
         StaticCache2D<GenerationChunkHolder> cache,
         ChunkAccess chunk
     ) {
-        ChunkKey key = new ChunkKey(level.dimension(), chunk.getPos().toLong());
+        ChunkKey key = new ChunkKey(level.dimension(), packChunkPos(chunk.getPos()));
         List<BoundingBox> cached = PRESERVED_WATER_CACHE.remove(key);
         if (!ModGameRules.isEnabled(level)) {
             return;
@@ -131,6 +176,47 @@ public final class WorldgenDrainer {
             : collectPreservedWaterBoxesFromCache(level, cache, chunk);
 
         drainChunk(chunk, isNether(level), preservedWaterBoxes);
+    }
+    //?}
+
+    private static long packChunkPos(ChunkPos chunkPos) {
+        //? if >=26.1 {
+        /*return chunkPos.pack();*/
+        //?} else {
+        return chunkPos.toLong();
+        //?}
+    }
+
+    private static int chunkX(ChunkPos chunkPos) {
+        //? if >=26.1 {
+        /*return chunkPos.x();*/
+        //?} else {
+        return chunkPos.x;
+        //?}
+    }
+
+    private static int chunkZ(ChunkPos chunkPos) {
+        //? if >=26.1 {
+        /*return chunkPos.z();*/
+        //?} else {
+        return chunkPos.z;
+        //?}
+    }
+
+    private static Registry<Structure> getStructureRegistry(WorldGenLevel level) {
+        //? if >=1.21.2 {
+        /*return level.registryAccess().lookupOrThrow(Registries.STRUCTURE);*/
+        //?} else {
+        return level.registryAccess().registryOrThrow(Registries.STRUCTURE);
+        //?}
+    }
+
+    private static Registry<Structure> getStructureRegistry(ServerLevel level) {
+        //? if >=1.21.2 {
+        /*return level.registryAccess().lookupOrThrow(Registries.STRUCTURE);*/
+        //?} else {
+        return level.registryAccess().registryOrThrow(Registries.STRUCTURE);
+        //?}
     }
 
     private static boolean isNether(ServerLevel level) {
@@ -231,8 +317,8 @@ public final class WorldgenDrainer {
         ChunkPos chunkPos,
         BlockPos pos
     ) {
-        if (SectionPos.blockToSectionCoord(pos.getX()) != chunkPos.x
-            || SectionPos.blockToSectionCoord(pos.getZ()) != chunkPos.z) {
+        if (SectionPos.blockToSectionCoord(pos.getX()) != chunkX(chunkPos)
+            || SectionPos.blockToSectionCoord(pos.getZ()) != chunkZ(chunkPos)) {
             return false;
         }
         int sectionIndex = chunk.getSectionIndex(pos.getY());
@@ -252,7 +338,7 @@ public final class WorldgenDrainer {
         ChunkAccess chunk,
         StructureManager structureManager
     ) {
-        Registry<Structure> structureRegistry = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
+        Registry<Structure> structureRegistry = getStructureRegistry(level);
         Set<StructureStart> seenStarts = new HashSet<>();
         List<BoundingBox> preservedWaterBoxes = new ArrayList<>();
 
@@ -260,8 +346,13 @@ public final class WorldgenDrainer {
 
         ChunkPos chunkPos = chunk.getPos();
         for (Structure structure : chunk.getAllReferences().keySet()) {
-            for (StructureStart start : structureManager.startsForStructure(chunkPos, candidate -> candidate == structure)) {
-                if (start != null && start.isValid() && seenStarts.add(start)) {
+            //? if >=26.3 {
+            /*List<StructureStart> starts = structureManager.startsForStructure(chunkX(chunkPos), chunkZ(chunkPos), structure);*/
+            //?} else {
+            List<StructureStart> starts = structureManager.startsForStructure(chunkPos, candidate -> candidate == structure);
+            //?}
+            for (StructureStart start : starts) {
+                if (isValidStart(start) && seenStarts.add(start)) {
                     classifyStructureStart(structureRegistry, structure, start, preservedWaterBoxes);
                 }
             }
@@ -270,12 +361,45 @@ public final class WorldgenDrainer {
         return preservedWaterBoxes.isEmpty() ? List.of() : List.copyOf(preservedWaterBoxes);
     }
 
+    //? if <1.21 {
+    /*private static List<BoundingBox> collectPreservedWaterBoxesFromNeighbors(
+        ServerLevel level,
+        List<ChunkAccess> neighbors,
+        ChunkAccess chunk
+    ) {
+        Registry<Structure> structureRegistry = getStructureRegistry(level);
+        Set<StructureStart> seenStarts = new HashSet<>();
+        List<BoundingBox> preservedWaterBoxes = new ArrayList<>();
+
+        collectLocalStructureStarts(structureRegistry, chunk, seenStarts, preservedWaterBoxes);
+
+        for (Map.Entry<Structure, LongSet> entry : chunk.getAllReferences().entrySet()) {
+            Structure structure = entry.getKey();
+            LongIterator iterator = entry.getValue().iterator();
+            while (iterator.hasNext()) {
+                long packedPos = iterator.nextLong();
+                for (ChunkAccess neighbor : neighbors) {
+                    if (neighbor == null || packChunkPos(neighbor.getPos()) != packedPos) {
+                        continue;
+                    }
+                    StructureStart start = neighbor.getStartForStructure(structure);
+                    if (start != null && start.isValid() && seenStarts.add(start)) {
+                        classifyStructureStart(structureRegistry, structure, start, preservedWaterBoxes);
+                    }
+                    break;
+                }
+            }
+        }
+
+        return preservedWaterBoxes.isEmpty() ? List.of() : List.copyOf(preservedWaterBoxes);
+    }*/
+    //?} else {
     private static List<BoundingBox> collectPreservedWaterBoxesFromCache(
         ServerLevel level,
         StaticCache2D<GenerationChunkHolder> cache,
         ChunkAccess chunk
     ) {
-        Registry<Structure> structureRegistry = level.registryAccess().registryOrThrow(Registries.STRUCTURE);
+        Registry<Structure> structureRegistry = getStructureRegistry(level);
         Set<StructureStart> seenStarts = new HashSet<>();
         List<BoundingBox> preservedWaterBoxes = new ArrayList<>();
 
@@ -303,13 +427,25 @@ public final class WorldgenDrainer {
                     continue;
                 }
                 StructureStart start = refChunk.getStartForStructure(structure);
-                if (start != null && start.isValid() && seenStarts.add(start)) {
+                if (isValidStart(start) && seenStarts.add(start)) {
                     classifyStructureStart(structureRegistry, structure, start, preservedWaterBoxes);
                 }
             }
         }
 
         return preservedWaterBoxes.isEmpty() ? List.of() : List.copyOf(preservedWaterBoxes);
+    }
+    //?}
+
+    private static boolean isValidStart(StructureStart start) {
+        if (start == null) {
+            return false;
+        }
+        //? if >=26.4 {
+        /*return !start.getPieces().isEmpty();*/
+        //?} else {
+        return start.isValid();
+        //?}
     }
 
     private static void collectLocalStructureStarts(
@@ -320,7 +456,7 @@ public final class WorldgenDrainer {
     ) {
         for (Map.Entry<Structure, StructureStart> entry : chunk.getAllStarts().entrySet()) {
             StructureStart start = entry.getValue();
-            if (start != null && start.isValid() && seenStarts.add(start)) {
+            if (isValidStart(start) && seenStarts.add(start)) {
                 classifyStructureStart(structureRegistry, entry.getKey(), start, preservedWaterBoxes);
             }
         }
@@ -337,7 +473,11 @@ public final class WorldgenDrainer {
             return;
         }
 
+        //? if >=1.21.11 {
+        /*Identifier structureId = structureRegistry.getKey(structure);*/
+        //?} else {
         ResourceLocation structureId = structureRegistry.getKey(structure);
+        //?}
         if (structureId != null && DrainRules.isDamIdentifier(structureId.getPath())) {
             addStartPieceBoxes(start, preservedWaterBoxes);
             return;
@@ -379,7 +519,11 @@ public final class WorldgenDrainer {
             String templateName = templatePiece.makeitdrain$getTemplateName();
             return templateName != null ? templateName.toLowerCase(Locale.ROOT) : "";
         }
+        //? if >=1.21.11 {
+        /*Identifier typeKey = BuiltInRegistries.STRUCTURE_PIECE.getKey(piece.getType());*/
+        //?} else {
         ResourceLocation typeKey = BuiltInRegistries.STRUCTURE_PIECE.getKey(piece.getType());
+        //?}
         return typeKey != null ? typeKey.toString().toLowerCase(Locale.ROOT) : "";
     }
 
