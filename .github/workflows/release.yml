@@ -164,7 +164,6 @@ jobs:
           prerelease: ${{ inputs.prerelease }}
 
       - name: Publish JARs to Modrinth & Submit Draft for Review
-        if: ${{ secrets.MODRINTH_TOKEN != '' && secrets.MODRINTH_PROJECT_ID != '' }}
         env:
           MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
           MODRINTH_PROJECT_ID: ${{ secrets.MODRINTH_PROJECT_ID }}
@@ -175,8 +174,11 @@ jobs:
           python3 - <<'EOF'
           import glob, json, os, subprocess, sys
 
-          token = os.environ["MODRINTH_TOKEN"]
-          project_id = os.environ["MODRINTH_PROJECT_ID"]
+          token = os.environ.get("MODRINTH_TOKEN", "").strip()
+          project_id = os.environ.get("MODRINTH_PROJECT_ID", "").strip()
+          if not token or not project_id:
+              print("MODRINTH_TOKEN or MODRINTH_PROJECT_ID secret not configured; skipping Modrinth upload.")
+              sys.exit(0)
           rel_ver = os.environ["RELEASE_VERSION"]
           changelog = os.environ.get("CHANGELOG", "").strip() or f"Rolling release {rel_ver}."
           is_prerelease = os.environ.get("IS_PRERELEASE", "false").lower() == "true"
