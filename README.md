@@ -74,6 +74,10 @@ Built JARs are written to `versions/<mc>/build/libs/makeitdrain-neoforge-<mc>-<y
 
 Releases are triggered manually via GitHub Actions (**Actions → Release → Run workflow**), which builds all 17 NeoForge versions in a 4-way parallel matrix, publishes all JARs to a GitHub Release, and uploads every version to [Modrinth](https://modrinth.com/mod/makeitdrain).
 
+## AI Usage Disclosure
+
+In accordance with [Modrinth's Disclosure and Usage of AI Policy](https://support.modrinth.com/en/articles/16551575-disclosure-and-usage-of-ai), a substantial portion of this project's Java source code, multi-version Stonecutter setup, documentation, and release workflow was developed with generative AI assistance under human direction, design decisions, and in-game testing. No AI-generated images, icons, or visual assets are included in this project or its Modrinth page, and the Modrinth listing is configured as **Unlisted**.
+
 ## License
 
 Licensed under the **GNU General Public License v2.0 or later (`GPL-2.0-or-later`)**. See [LICENSE](LICENSE).
