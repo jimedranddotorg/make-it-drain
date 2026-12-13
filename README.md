@@ -76,7 +76,7 @@ Releases are triggered manually via GitHub Actions (**Actions → Release → Ru
 
 ## AI Usage Disclosure
 
-In accordance with [Modrinth's Disclosure and Usage of AI Policy](https://support.modrinth.com/en/articles/16551575-disclosure-and-usage-of-ai), a substantial portion of this project's Java source code, multi-version Stonecutter setup, documentation, and release workflow was developed with generative AI assistance under human direction, design decisions, and in-game testing. No AI-generated images, icons, or visual assets are included in this project or its Modrinth page, and the Modrinth listing is configured as **Unlisted**.
+Generative AI tools were used to assist with parts of this project's source code, multi-version build setup, and documentation, under human direction and testing. No AI-generated images or visual assets are included.
 
 ## License
 
