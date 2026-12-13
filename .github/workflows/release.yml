@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       release_notes:
-        description: "Optional extra release notes prepended to auto-generated changelog"
+        description: "Optional custom release notes (defaults to git commits since previous tag)"
         required: false
         default: ""
         type: string
       prerelease:
-        description: "Mark this release as a pre-release"
+        description: "Mark all versions as pre-release / beta"
         required: false
         default: false
         type: boolean
@@ -18,111 +18,241 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build & Publish Rolling Release
+  meta:
+    name: Compute Release Metadata
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.info.outputs.version }}
+      changelog: ${{ steps.info.outputs.changelog }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Compute rolling version and changelog
+        id: info
+        env:
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
+        run: |
+          RELEASE_VERSION="$(date -u +%y%m%d)-$(git rev-parse --short=6 HEAD)"
+          echo "version=${RELEASE_VERSION}" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$CUSTOM_NOTES" ]; then
+            CHANGELOG="$CUSTOM_NOTES"
+          else
+            LAST_TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+            if [ -n "$LAST_TAG" ]; then
+              CHANGELOG="$(git log "${LAST_TAG}..HEAD" --pretty=format:'- %s (%h)')"
+            else
+              CHANGELOG="$(git log -n 10 --pretty=format:'- %s (%h)')"
+            fi
+            if [ -z "$CHANGELOG" ]; then
+              CHANGELOG="Rolling release ${RELEASE_VERSION}."
+            fi
+          fi
+
+          {
+            echo "changelog<<__CHANGELOG_EOF__"
+            printf '%s\n' "$CHANGELOG"
+            echo "__CHANGELOG_EOF__"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.group }}
+    needs: meta
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: "1.20.x"
+            java: |
+              17
+              21
+            tasks: ":1.20.4:build :1.20.6:build"
+          - group: "1.21-early"
+            java: "21"
+            tasks: ":1.21.1:build :1.21.2:build :1.21.3:build :1.21.4:build :1.21.5:build :1.21.6:build"
+          - group: "1.21-late"
+            java: "21"
+            tasks: ":1.21.7:build :1.21.8:build :1.21.9:build :1.21.10:build :1.21.11:build"
+          - group: "26.x"
+            java: |
+              21
+              25
+            tasks: ":26.1.2:build :26.2:build :26.3:build :26.4:build"
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Java 17, 21, and 25
+      - name: Set up Java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          java-version: |
-            17
-            21
-            25
+          java-version: ${{ matrix.java }}
           distribution: "temurin"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      - name: Compute rolling version
-        id: meta
-        run: |
-          RELEASE_VERSION="$(date -u +%y%m%d)-$(git rev-parse --short=6 HEAD)"
-          echo "version=${RELEASE_VERSION}" >> "$GITHUB_OUTPUT"
-
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build all configured Stonecutter mod JARs
+      - name: Build & test ${{ matrix.group }}
         env:
-          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
-        run: ./gradlew build --no-daemon -Pmod_version="$RELEASE_VERSION"
+          RELEASE_VERSION: ${{ needs.meta.outputs.version }}
+        run: ./gradlew ${{ matrix.tasks }} --no-daemon -Pmod_version="$RELEASE_VERSION"
 
-      - name: Collect release JARs
+      - name: Collect built JARs
         env:
-          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_VERSION: ${{ needs.meta.outputs.version }}
         run: |
-          mkdir -p release-artifacts
+          mkdir -p dist
           shopt -s nullglob
           matches=( versions/*/build/libs/makeitdrain-*-"${RELEASE_VERSION}".jar )
           if (( ${#matches[@]} == 0 )); then
-            printf 'Expected at least one JAR for %s, found none\n' "$RELEASE_VERSION" >&2
+            echo "No JARs produced for group ${{ matrix.group }}" >&2
             exit 1
           fi
           for jar in "${matches[@]}"; do
-            cp "$jar" "release-artifacts/$(basename "$jar")"
+            cp "$jar" "dist/$(basename "$jar")"
           done
-          ls -la release-artifacts/
+          ls -la dist/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: jars-${{ matrix.group }}
+          path: dist/*.jar
+          if-no-files-found: error
+
+  publish:
+    name: Publish to GitHub Releases & Modrinth
+    needs: [meta, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built JARs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: jars-*
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Verify all 17 release JARs
+        env:
+          RELEASE_VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          shopt -s nullglob
+          matches=( release-artifacts/makeitdrain-*-"${RELEASE_VERSION}".jar )
+          echo "Found ${#matches[@]} JARs:"
+          printf '  %s\n' "${matches[@]}"
+          if (( ${#matches[@]} != 17 )); then
+            echo "Expected 17 JARs, found ${#matches[@]}" >&2
+            exit 1
+          fi
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
-          tag_name: ${{ steps.meta.outputs.version }}
-          name: Make It Drain ${{ steps.meta.outputs.version }}
+          tag_name: ${{ needs.meta.outputs.version }}
+          name: Make It Drain ${{ needs.meta.outputs.version }}
           files: release-artifacts/*.jar
           fail_on_unmatched_files: true
           generate_release_notes: true
           body: ${{ inputs.release_notes }}
           prerelease: ${{ inputs.prerelease }}
 
-      - name: Publish JARs to Modrinth
+      - name: Publish JARs to Modrinth & Submit Draft for Review
         if: ${{ secrets.MODRINTH_TOKEN != '' && secrets.MODRINTH_PROJECT_ID != '' }}
         env:
           MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
           MODRINTH_PROJECT_ID: ${{ secrets.MODRINTH_PROJECT_ID }}
-          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
-          RELEASE_NOTES: ${{ inputs.release_notes }}
+          RELEASE_VERSION: ${{ needs.meta.outputs.version }}
+          CHANGELOG: ${{ needs.meta.outputs.changelog }}
           IS_PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          set -euo pipefail
-          VERSION_TYPE="release"
-          if [ "$IS_PRERELEASE" = "true" ]; then
-            VERSION_TYPE="beta"
-          fi
-          for jar in release-artifacts/makeitdrain-*-"${RELEASE_VERSION}".jar; do
-            filename="$(basename "$jar")"
-            # Filename format: makeitdrain-<loader>-<mc_version>-<release_version>.jar
-            rest="${filename#makeitdrain-}"
-            loader="${rest%%-*}"
-            rest="${rest#*-}"
-            mc_version="${rest%-${RELEASE_VERSION}.jar}"
-            payload="$(python3 -c '
-import json, os, sys
-loader, mc_ver, rel_ver, filename, vtype = sys.argv[1:6]
-notes = os.environ.get("RELEASE_NOTES") or f"Rolling release {rel_ver} for Minecraft {mc_ver} ({loader})."
-print(json.dumps({
-    "name": f"Make It Drain {rel_ver} ({loader.capitalize()} {mc_ver})",
-    "version_number": f"{rel_ver}+{loader}-{mc_ver}",
-    "changelog": notes,
-    "dependencies": [],
-    "game_versions": [mc_ver],
-    "version_type": vtype,
-    "loaders": [loader],
-    "featured": True,
-    "project_id": os.environ["MODRINTH_PROJECT_ID"],
-    "file_parts": ["file"],
-    "primary_file": "file"
-}))
-' "$loader" "$mc_version" "$RELEASE_VERSION" "$filename" "$VERSION_TYPE")"
-            echo "Uploading ${filename} (loader=${loader}, mc=${mc_version}) to Modrinth..."
-            curl -fsS -X POST "https://api.modrinth.com/v2/version" \
-              -H "Authorization: ${MODRINTH_TOKEN}" \
-              -H "User-Agent: jimedranddotorg/make-it-drain/${RELEASE_VERSION}" \
-              -F "data=${payload}" \
-              -F "file=@${jar};filename=${filename};type=application/java-archive" \
-              > /dev/null
-          done
+          python3 - <<'EOF'
+          import glob, json, os, subprocess, sys
+
+          token = os.environ["MODRINTH_TOKEN"]
+          project_id = os.environ["MODRINTH_PROJECT_ID"]
+          rel_ver = os.environ["RELEASE_VERSION"]
+          changelog = os.environ.get("CHANGELOG", "").strip() or f"Rolling release {rel_ver}."
+          is_prerelease = os.environ.get("IS_PRERELEASE", "false").lower() == "true"
+
+          jars = sorted(glob.glob(f"release-artifacts/makeitdrain-*-{rel_ver}.jar"))
+          if not jars:
+              raise SystemExit("No JARs found to publish to Modrinth")
+
+          for jar in jars:
+              filename = os.path.basename(jar)
+              rest = filename[len("makeitdrain-"):]
+              loader, rest = rest.split("-", 1)
+              mc_ver = rest[: -len(f"-{rel_ver}.jar")]
+              vtype = "beta" if (is_prerelease or mc_ver == "26.4") else "release"
+              payload = {
+                  "name": f"Make It Drain {rel_ver} ({loader.capitalize()} {mc_ver})",
+                  "version_number": f"{rel_ver}+{loader}-{mc_ver}",
+                  "changelog": changelog,
+                  "dependencies": [],
+                  "game_versions": [mc_ver],
+                  "version_type": vtype,
+                  "loaders": [loader],
+                  "featured": True,
+                  "project_id": project_id,
+                  "file_parts": ["file"],
+                  "primary_file": "file",
+              }
+              print(f"Uploading {filename} (loader={loader}, mc={mc_ver}, type={vtype})...")
+              proc = subprocess.run(
+                  [
+                      "curl", "-sS", "-w", "\nHTTP_STATUS:%{http_code}",
+                      "-X", "POST", "https://api.modrinth.com/v2/version",
+                      "-H", f"Authorization: {token}",
+                      "-H", f"User-Agent: jimedranddotorg/make-it-drain/{rel_ver}",
+                      "--form-string", f"data={json.dumps(payload)}",
+                      "-F", f"file=@{jar};filename={filename};type=application/java-archive",
+                  ],
+                  capture_output=True,
+                  text=True,
+              )
+              body, code_str = proc.stdout.rsplit("\nHTTP_STATUS:", 1)
+              code = int(code_str.strip())
+              if code != 200:
+                  print(f"Modrinth upload failed for {filename} (HTTP {code}): {body}", file=sys.stderr)
+                  sys.exit(1)
+
+          # Automatically submit draft project for moderator review after first upload
+          check = subprocess.run(
+              [
+                  "curl", "-sS",
+                  "-H", f"Authorization: {token}",
+                  "-H", f"User-Agent: jimedranddotorg/make-it-drain/{rel_ver}",
+                  f"https://api.modrinth.com/v2/project/{project_id}",
+              ],
+              capture_output=True,
+              text=True,
+          )
+          proj = json.loads(check.stdout)
+          if proj.get("status") == "draft":
+              print("Project is in draft status; submitting for Modrinth moderator review...")
+              patch = subprocess.run(
+                  [
+                      "curl", "-sS", "-w", "\nHTTP_STATUS:%{http_code}",
+                      "-X", "PATCH", f"https://api.modrinth.com/v2/project/{project_id}",
+                      "-H", f"Authorization: {token}",
+                      "-H", f"User-Agent: jimedranddotorg/make-it-drain/{rel_ver}",
+                      "-H", "Content-Type: application/json",
+                      "-d", json.dumps({"status": "processing"}),
+                  ],
+                  capture_output=True,
+                  text=True,
+              )
+              p_body, p_code = patch.stdout.rsplit("\nHTTP_STATUS:", 1)
+              print(f"Submit-for-review HTTP {p_code.strip()}")
+              if int(p_code.strip()) not in (200, 204):
+                  print(f"Note: could not auto-submit for review: {p_body}", file=sys.stderr)
+          else:
+              print(f"Project status is already '{proj.get('status')}'.")
+          EOF
